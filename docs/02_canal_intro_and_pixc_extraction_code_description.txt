@@ -1,0 +1,353 @@
+CODE DESCRIPTION - 02_canal_intro_and_pixc_extraction.ipynb
+
+The notebook is one continuous zoom: the world (Part B) -> one country (Part C) -> one canal
+system (Part D) -> one canal (Part E) -> the individual satellite measurements over it
+(Part F) -> what those measurements are worth (Part G). Nothing technical appears before the
+picture that motivates it. This version adds two pictures: a wide canal with SWOT's
+points on it (F2, Cells 36 to 38) and a comparison of the points with SWOT's raster
+product (F3, Cells 39 to 43). Part F's later sections are renumbered F5 to F9.
+
+Builds on Session 1: imports, dictionaries, f-strings, boolean-mask filtering, groupby, and
+the "write it step by step, then wrap it in a function" pattern are all assumed familiar from
+00_python_and_jupyter_basics.ipynb and 01_hydrocron_and_insitu.ipynb. The notebook's core
+function, compute_wse_metrics(), is described fully where it is defined (Cell 81) and again
+where it is reused (Cell 84) - and it reappears, described again, in both Session 3 notebooks.
+
+
+--------------------------------------------------------------------------------
+PART B - the world
+--------------------------------------------------------------------------------
+
+Cell 6:  `import pandas as pd, numpy as np, geopandas as gpd, matplotlib.pyplot as plt`;
+  `import cartopy.crs as ccrs`; `from pathlib import Path`;
+  `from scipy.stats import theilslopes`; sets `DATA_DIR = Path("data")`.
+  Same import style as Session 1's Cell 2, with three new packages: `geopandas` (mapping on
+  top of pandas - a GeoDataFrame is a DataFrame with a geometry column), `cartopy.crs`
+  (drawing on a globe rather than a flat local area), and `scipy.stats.theilslopes` (the
+  slope-fitting function used in Cell 64).
+  The cartopy import sits inside a `try`/`except` that sets `HAVE_CARTOPY`. If cartopy is
+  missing - it is the one package Colab does not ship, and its install sometimes fails - every
+  map cell falls back to a picture bundled in `data/figures/`, and the notebook carries on.
+  That is the same "try the live thing, fall back to the bundled copy" idea as Session 1's
+  `load_reservoir`.
+
+Cell 8:  `grain = pd.read_parquet(DATA_DIR / "grain_global_points.parquet")`; prints
+  `len(grain)` and `grain["country"].nunique()`; shows `.head()`.
+  The same `read_parquet` call as Session 1 used for a 300-row table, here applied to
+  6,792,688 rows across 95 countries - one row per GRAIN canal segment worldwide, reduced to
+  the single point at that segment's centre (its **centroid**) so the whole planet fits
+  comfortably in memory. Students should notice that millions of rows load in about a second
+  and are not special in any way.
+
+Cell 10:  `plt.figure()`; `ax = plt.axes(projection=ccrs.PlateCarree())`; `ax.coastlines()`;
+  `ax.set_global()`; `ax.plot(grain["lon"], grain["lat"], ",", transform=ccrs.PlateCarree())`.
+  The session's hero plot: every canal segment on Earth, actual data, not a summary.
+  Introduces cartopy's one new idea - a map has a projection (`projection=`) and the data
+  has a coordinate system (`transform=`), and they need not be the same. `","` is
+  matplotlib's single-pixel marker; it is what makes 6.79M points render in ~1.5 s rather
+  than a minute. This `transform=ccrs.PlateCarree()` pattern reappears in Cells 25 and 30.
+
+Cells 12-13 (markdown, no code): B3 sends students to the GRAIN Visualizer
+  (https://uw-saswe.github.io/GRAIN-Visualizer/) to compare countries by total canal length and
+  by canal density (km per 1000 km2 of cropland), instead of counting segments. Segment counts
+  were dropped because segment length varies from metres to kilometres, so a count mostly
+  measures how finely a country's canals were split. The task also has students click a canal to
+  read its grain_id, which links to the optional notebook 02b. B4's OpenStreetMap caveat now cites the
+  visualizer's rankings (density: Finland 1st, Netherlands 2nd, Germany 6th, Pakistan about 21st,
+  India about 51st; agricultural length: Germany 2nd).
+
+
+--------------------------------------------------------------------------------
+PART C - one country
+--------------------------------------------------------------------------------
+
+Cell 18: `pak = gpd.read_parquet(DATA_DIR / "pakistan_GRAIN_v.1.0.parquet")`; prints
+  `len(pak)`; `pak["canal_use"].value_counts()`.
+  First use of `gpd.read_parquet` - the GeoDataFrame equivalent of the `pd.read_parquet` in
+  Cell 8. The difference is the `geometry` column, which carries real line shapes rather than
+  the plain lon/lat numbers of Cell 8. 18,764 segments, 17,374 of them Agricultural.
+
+Cell 20: loads `chenab_system_canals.parquet` and takes `chenab.total_bounds`; plots all of
+  `pak` with `.plot(ax=ax, ...)`, then draws the Chenab bounding box as a red rectangle with
+  a plain `ax.plot` of five corner points.
+  `.plot()` is a GeoDataFrame **method** that draws geometries onto an `ax` - the same role
+  `ax.scatter`/`ax.plot` play for plain arrays. `total_bounds` returns
+  `[minx, miny, maxx, maxy]`; those same four numbers are reused in Cell 28 to set the
+  satellite map's extent. Drawing a rectangle by listing its corners (first point repeated
+  last, to close it) is a standard trick worth recognising.
+
+Cell 22: `one_row = pak[pak["grain_id"] == "PAK_456429_00415"].iloc[0]`; loops over a list of
+  field names printing each value; prints a truncated `geometry`.
+  Boolean-mask filtering (Session 1 / Part 0) to pick one row, then `.iloc[0]` to turn the
+  one-row DataFrame into a Series so fields can be read by name. The point of the cell is
+  conceptual: a GRAIN record is an ID, a few attributes, and a LineString - nothing about
+  water at all.
+
+
+--------------------------------------------------------------------------------
+PART D - one canal system
+--------------------------------------------------------------------------------
+
+Cell 25: prints `len(chenab)` and `chenab["length_KM"].sum()`; plots the 165 segments.
+  The dataset shared by this notebook and both Session 3-4 notebooks - the one table that
+  appears in three separate notebooks of this course.
+
+Cell 28: `import cartopy.io.img_tiles as cimgt`; `tiler = cimgt.GoogleTiles(style="satellite")`;
+  `ax = plt.axes(projection=tiler.crs)`; `ax.set_extent([...], crs=ccrs.PlateCarree())` using
+  the `minx/miny/maxx/maxy` from Cell 20; `ax.add_image(tiler, 10)`; then
+  `chenab.plot(ax=ax, transform=ccrs.PlateCarree(), ...)`.
+  Only **one** genuinely new line here: `ax.add_image(tiler, 10)`, which downloads satellite
+  tiles at zoom level 10 and draws them as a background. Everything else is the
+  `.plot(ax=ax, transform=...)` call already used in Cells 8 and 17. Note this cell needs an
+  internet connection; if tiles fail to load, the canals still plot on a blank background.
+
+Cell 31: defines `EXAMPLES`, a **dictionary** mapping seven `grain_id` strings to short
+  descriptions (the main canal segment PAK_456429_00333, whose 5 km stretch Part F uses, plus
+  the six small canals); selects them with `chenab.set_index("grain_id").loc[list(EXAMPLES)]`; plots
+  the system in grey and marks each example's centroid with a red ring plus an
+  `ax.annotate` label. The main canal gets no red ring (the loop skips it); instead the cell
+  loads `main_canal_5km_line.parquet` and draws Part F's 5 km stretch as a thick green line, labelled above it (an `annotate` with `xytext` and a
+  thin connecting line, so the label stays inside the map).
+  Dictionaries were introduced in the Python primer (Part 0, §3 lists and dictionaries) -
+  this one is used the way a small configuration table would be, and is read again later by
+  name. `.set_index()`
+  followed by `.loc[list_of_keys]` is a clean way to pull specific rows **in a chosen order**,
+  which plain boolean masking cannot do. The example canals are only 1-6 km long inside a
+  ~150 km-wide view, so the cell marks their *locations* rather than relying on the lines
+  themselves being visible - a small but real lesson about plotting at the wrong scale.
+
+
+--------------------------------------------------------------------------------
+PART E - one canal, on the ground
+--------------------------------------------------------------------------------
+
+Cell 33: two-panel close-up at the same scale (each panel 2 km across, `HALF_M = 1000`):
+  left, the middle of the 5 km Lower Chenab Canal stretch that Part F uses (its line is loaded
+  from data/main_canal_5km_line.parquet; about 90 m of open water, measured on Esri imagery at
+  cross-sections: 85 to 100 m); right, the small canal `PAK_456429_00415` (a few metres wide).
+  Uses Esri World Imagery through `cimgt.GoogleTiles(url=...)`, because Google's tiles show
+  this stretch of the main canal pale and empty (probably winter closure). For each panel the
+  extent is the line's centroid plus or minus `HALF_M` converted to degrees, then Cell 28's
+  extent/`add_image`/`.plot()` recipe at zoom 15, in a loop over two
+  `fig.add_subplot(..., projection=esri.crs)` axes. Fallback image without cartopy:
+  data/figures/canal_closeup_main_vs_ours.png. Cell 34 sets out the session plan from this
+  picture: Part F learns every step on the main canal, Part G asks the same questions of small
+  canals, and most irrigation canals look like the small one.
+
+
+--------------------------------------------------------------------------------
+PART F - what SWOT measures there
+--------------------------------------------------------------------------------
+
+Cells 36 to 38: new section F2, "What PIXC looks like on an easy canal", placed right after F1
+  introduces the Pixel Cloud and before the course canal's points are loaded.
+  Cell 36 (markdown) introduces the canal. Cell 37 defines two dictionaries, `CLASS_COLOURS`
+  (one colour per SWOT class 1 to 7) and `CLASS_NAMES`; loads `canal_width_extents.csv` (the map
+  rectangle of each demo canal, in UTM metres), `canal_width_points.parquet` (the PIXC points,
+  columns canal/x/y/classification/dist_to_canal_m) and the photograph `canal_width_wide.jpg`;
+  and draws two panels: the photograph alone, and the photograph with every PIXC point of that
+  overpass on top, coloured by class.
+  The photograph has already been warped to the same projected coordinates as the points, so
+  `imshow(photo, extent=box)` followed by `scatter(x, y)` lines the two up with no map library.
+  The only new idea for students is `extent=`, which tells matplotlib what coordinates the
+  corners of the picture are. The imagery is Esri World Imagery, credited under the figure.
+  Uses the imports from Cell 6; no new packages.
+  Cell 38 (markdown): how the colours sort themselves (blue open water mid-channel, cyan along
+  the banks, yellow just outside, tan beyond) and three subjective questions, including the
+  black dark-water points along the left bank. The class colours are reused in Cell 40.
+  Canal: Chashma-Jhelum Link Canal, grain_id PAK_456422_00001, about 150 m wide, one overpass
+  (13 May 2024, cycle 15, pass 135), a 1.5 km stretch, 2,309 points.
+  Classes 6 and 7 are shown as "low-coverage"; they are rare here and not otherwise used.
+
+Cells 39 to 43: new section F3, "Why points, and not SWOT's ready-made raster?", placed directly
+  after F2, before the course canal's points are loaded.
+  Cell 44 (markdown, F4) returns to the course canal and explains the pre-extracted file.
+  Cell 39 (markdown): explains the SWOT raster product (100 m and 250 m grids; `water_frac` is
+  the fraction of a cell SWOT believes is water, 0 to 1) and how to read the figure.
+  Cell 40: loads `canal_width_raster_cells.parquet` (columns canal, res_m, x, y, water_frac,
+  one row per raster cell that has a valid water fraction) and draws a 3 by 3 figure: for each
+  of three canals (wide about 150 m, middle about 35 m, narrow about 12 m), the PIXC points, the
+  100 m raster and the 250 m raster over the same photograph. Raster cells are drawn as squares
+  with `Rectangle` and a `PatchCollection` shaded by `water_frac`; a cell with no square has no
+  water measurement. `layout="constrained"` keeps the panels and the shared colour bar tidy.
+  The three canals and passes: wide = PAK_456422_00001 on 13 May 2024; middle = PAK_456204_04556
+  on 14 Mar 2024; narrow = PAK_456204_00358 on 24 Apr 2024 (the last two are in Sindh). The widths
+  are rough estimates from the imagery, not measured values: say "about".
+  Cell 41 (markdown): reads the figure row by row. The wide canal is noticed by the raster; the
+  middle and narrow canals nearly vanish; the cell can only report the average of its whole square.
+  Cell 42: reads `raster_vs_width_passes.csv` (one row per canal, overpass and resolution, with
+  the median and maximum `water_frac` over the raster cells the canal runs through) and
+  summarises it with `groupby(...).agg(...)`: typical value, lowest and highest overpass, per
+  canal and resolution, over five or six overpasses of each canal.
+  Cell 43 (markdown): the two takeaways and three subjective questions. At 100 m the typical
+  fraction falls with width (about 0.5, 0.1, 0.04); no single overpass is reliable; at 250 m the
+  middle and wide canals are not cleanly separated. Closing note: the raster suits lakes and
+  rivers, not canals; the points are noisy but are individual measurements that can be filtered,
+  binned and tested, which the raster has already averaged away.
+  Why the multi-overpass table matters: one overpass can mislead in either direction (the wide
+  canal has one overpass at 0.06, the narrow one has one at 0.46). The figure shows one overpass
+  per canal; the table gives the honest summary.
+  Not claimed anywhere: that the fraction falls smoothly with width. It does at 100 m on
+  average, and it does not at 250 m.
+
+Cell 45: `pts = pd.read_parquet(DATA_DIR / "main_canal_5km.parquet")`; prints the point
+  count and `pts["pixc_granule_id"].nunique()`; shows `.head()`.
+  Loads the raw SWOT Pixel Cloud (PIXC) points for the main canal stretch seen in Cell 33: km
+  31.5 to 36.5 of GRAIN segment PAK_456429_00333 (Lower Chenab Canal, 41.8 km long), cut from
+  the project's pipeline output with `d_m` reset to start at 0. Every row is one individual
+  radar return. 156,100 points from 33 overpasses, over 5 km of canal. Why 5 km: shorter
+  stretches of this canal give noisy slopes of either sign, because the true fall over 1 to 2
+  km (0.2 to 0.6 m) is about the size of SWOT's scatter; at 5 km the fall is clear.
+
+Cell 48: `counts = pts["classification"].value_counts().sort_index()`; a two-panel figure -
+  left, `ax1.bar` of those counts with class 4 highlighted via a list comprehension building
+  the colour list; right, two overlaid `ax.hist(..., density=True)` calls comparing
+  `dist_to_canal_m` for class 4 versus everything else.
+  First multi-panel figure of the course: `plt.subplots(1, 2, ...)` returns an array of axes,
+  unpacked as `(ax1, ax2)`. The list comprehension
+  `["tab:blue" if c == 4 else "0.75" for c in counts.index]` is the same construct taught in
+  the Python primer (Part 0, §6 list comprehensions), used here to colour one bar differently.
+  `density=True` normalises both histograms to the same total area so that two groups of very
+  different size can be compared by shape. The conclusion the plot is built to deliver:
+  on this wide canal the class-4 points crowd towards the line while everything else is spread
+  across the 200 m buffer; still, distance alone would be a poor filter, so the classification
+  flag is the handle.
+
+Cells 50-52 (F5, "Is it always like this?"): loads the small canal's points
+  (`PAK_456429_00415.parquet`, kept as `small_pts` for G5) and overlays two step histograms of
+  `dist_to_canal_m` for the open-water points: main canal vs small canal. Main canal: median
+  37 m, 58% within 50 m. Small canal (a few metres wide): median 128 m, 9% within 50 m. The
+  point: much of what SWOT calls open water around a small canal is water near it (flooded
+  fields, ponds), not in it, so a High class describes the consistency of the water SWOT saw,
+  not proof it saw the canal. Ends with one quick question about the buffer trade-off.
+
+Cell 54: `water = pts[pts["classification"] == 4].copy()`; prints the survival percentage.
+  The boolean-mask filtering pattern from Session 1 / Part 0, applied to keep only open-water
+  points - the PIXC equivalent of Session 1's `quality_f == 0` filter on Hydrocron data.
+  `.copy()` matters here: new columns are added to `water` in Cells 54 and 57, and without the
+  copy pandas would warn about writing to a slice of another DataFrame. 3.8% survive on the
+  main canal (5,949 of 156,100); the text notes the small canal's 2.5%.
+
+Cell 57: prints the raw `height` range and the mean `geoid`; computes
+  `water["wse"] = water["height"] - water["geoid"]`; prints the corrected range.
+  Creates a new column from an arithmetic expression on two existing columns - the same
+  "new column from existing columns" idea as `np.where(...)` in the Python primer (Part 0,
+  §10 pandas essentials), just plain subtraction. Both the raw and the corrected ranges look like plausible
+  elevations, which is exactly why this gotcha is dangerous.
+
+Cell 61: `BIN_WIDTH = 50`; `water["bin"] = (water["d_m"] // BIN_WIDTH).astype(int)`; builds
+  `profile` with `.groupby("bin").agg(wse_median=("wse", "median"), n_pts=("wse", "size"))`;
+  recovers bin-centre distances; plots raw points (grey) under the binned profile (blue).
+  `//` is integer (floor) division - dividing distance by bin width and discarding the
+  remainder is the standard way to turn a continuous measurement into a bin number. First
+  real use of `.groupby().agg()` beyond the toy example in the Python primer (Part 0, §10
+  pandas essentials): here it groups by an integer bin number and computes two statistics at
+  once, using the
+  `new_name=(column, function)` form. The **median** is chosen over the mean deliberately, and
+  for the same reason the outlier-insensitive line fit is used in the next cell. This exact filter ->
+  geoid-correct -> bin sequence is reused (not merely referenced) inside `build_profile()` in
+  Cell 68.
+
+Cell 64: `d = profile["d_m"].values`, `w = profile["wse_median"].values`; calls
+  `theilslopes(w, d)`; prints the slope in m/m and m/km; plots the binned profile with the
+  fitted line over it. Main canal: -0.29 m per km, a gentle steady fall.
+  Fits a straight line through the profile. The function used is deliberately insensitive to
+  outliers so that one bad bin cannot swing the result - students are told that much and no
+  more; how it differs from an ordinary least-squares fit is not part of this course.
+
+
+--------------------------------------------------------------------------------
+PART G - what the measurements are worth
+--------------------------------------------------------------------------------
+
+Cell 68: defines `build_profile(points_df, bin_width_m=50)` - Cells 54, 57 and 61 collapsed
+  into one function returning `(water_points, profile)`; then calls it on `pts` and asserts it
+  produces the same 100 bins as the step-by-step version.
+  The same "wrap what you already wrote" move Session 1 made when it collapsed its API calls
+  into `fetch_hydrocron` (Cell 10 there). The `assert` immediately afterwards is the habit
+  being taught: when you refactor working code into a function, prove the function still
+  gives the old answer before relying on it.
+
+Cell 70: defines `longest_run(filled)` (start/end index of the longest unbroken stretch of
+  `True`), `plot_canal(ax_top, ax_strip, points_df, title)` and
+  `compare(id_left, id_right, label_left, label_right)`.
+  `plot_canal` is Cell 61's plot plus a **bin-occupancy strip** on a second axis: one tick per
+  50 m bin, blue where SWOT got data, grey where it did not, with the longest unbroken run
+  shaded orange. That strip is the whole teaching device for Cells 72 and 75 - it turns
+  coverage and contiguity from definitions into something you can see.
+  `compare` loads two canals, draws them side by side with `plt.subplots(2, 2, ...)` and
+  `gridspec_kw={"height_ratios": [4, 1]}` (so the strip is a quarter the height of the
+  profile), and then forces both top axes to the **same vertical scale in metres** so the two
+  blue lines can be compared honestly - without that, a canal with a small WSE range looks
+  far noisier than it is, purely because matplotlib zoomed its y-axis.
+
+Cell 72: `compare("PAK_456429_00415", "PAK_456429_00653", ...)` - coverage 1.00 vs 0.34.
+  First reuse of `compare` (defined Cell 70). The left strip is a solid comb; the right is
+  mostly grey, and its profile is a mess of 4 m jumps between isolated bins.
+
+Cell 75: `compare("PAK_456429_00415", "PAK_456426_00035", ...)` - contiguity 1.00 vs 0.13.
+  Second reuse of `compare`. Khurrianwala Distributary has *more* data than the Cell 72
+  example (72% coverage) but its longest unbroken run - the orange band - is short. This is
+  the cell that justifies keeping two spatial metrics instead of one.
+
+Cell 78: `compare("PAK_456429_00415", "PAK_456426_00567", ...)` - SNR 13.9 vs 0.02.
+  Third reuse of `compare`. Both canals are well covered, so neither of the previous two
+  metrics would flag the right-hand one; what fails is that its water surface is flat and its
+  measurement scatter is not.
+
+Cell 81: defines `robust_sigma(residuals)` (median absolute deviation scaled by 1.4826) and
+  `compute_wse_metrics(points_df, bin_width_m=50, min_bins_required=5)`; then two checks: on
+  the main canal (`pts`) it asserts the slope equals the one fitted by hand in Cell 64 and
+  prints its metrics (coverage 1.00, contiguity 1.00, SNR 7.8); on the small canal
+  (`small_pts`) it asserts coverage, contiguity and SNR equal the project's published values
+  (1.00, 1.00, 13.919). The main canal stretch has no published values because it is a piece
+  of a longer GRAIN segment.
+  **This is the session's one core reusable function.** It calls `build_profile` (Cell 68),
+  fits the slope as in Cell 64, and then computes the three metrics from Cells 72/75/78:
+  `coverage_frac` = occupied bins / possible bins; `contig_frac` = longest unbroken run /
+  possible bins (a short `for` loop tracking a running streak, the same kind of loop taught in
+  the Python primer, Part 0, §4 control flow); `slope_snr` = |slope| x canal length / sigma.
+  It returns a **dictionary**, which is what makes Cell 84 able to build a DataFrame out of
+  several calls. Note `canal_length` is `d.max() - d.min()` (first bin centre to last), not
+  the number of bins times the bin width - the two differ by one bin, and that difference is
+  the difference between matching and not matching the published numbers. You will reuse this
+  exact function in Cell 84, and it reappears - described again - at the start of both Session
+  3 notebooks, where it is the bridge between raw points and the published per-canal metrics
+  table.
+
+Cell 84: loops over five `grain_id`s, calling `compute_wse_metrics` on each, collecting the
+  returned dictionaries in a list, and building `summary = pd.DataFrame(rows)`; asserts all
+  five match the published metrics; attaches the published `class_v3` as a column; then adds
+  the main canal stretch as a sixth row, class "(not published)".
+  Second reuse of `compute_wse_metrics` (defined Cell 81) - same function, five different
+  real canals. "Build a list of dictionaries, then hand it to `pd.DataFrame`" is the standard
+  way to assemble a results table row by row, and is worth naming explicitly. The table is
+  constructed to deliver one observation: `PAK_456426_00226` scores better on all three
+  metrics than either Moderate canal and is nevertheless rated Low. Cell 85 also points out
+  that the main canal's SNR (7.8) is lower than 00415's (13.9): SNR rewards a steep fall, and
+  the main canal falls gently, so a higher SNR is not a better measurement of the canal.
+
+Cell 87: loads `PAK_456426_00226.parquet`; calls `plot_canal` directly (rather than through
+  `compare`) with a manually created `plt.subplots(2, 1, ...)` figure; prints its slope in
+  m/km.
+  Shows that the Cell 70 helper works for a single canal too - it takes two axes, and where
+  those axes come from is the caller's business. The result is the session's cliffhanger:
+  a clean, complete profile in which the water climbs 7 m/km, which no metric in this
+  notebook can detect because all three only ask whether the SWOT data is internally
+  consistent. It is. Session 3 adds the check that asks whether it agrees with the ground.
+
+Cells 89-97 (Part H, "Your turn"): a guided diagnosis of PAK_456429_00327 (Jaganwala
+  Distributary), the one shipped canal the notebook never uses. The code is written; each of the
+  three code cells has one blank (`...` with a `# <- fill in` comment and an `assert` that stops
+  with a plain message if it is left empty):
+  Cell 91 (H1): `WATER_CLASS = 4`; prints raw points, overpasses and the share that survives the
+    open-water filter (452 of 53,220, 0.8%, against 3.8% for the main canal and 2.5% for the
+    small canal 00415).
+  Cell 93 (H2): `BIN_WIDTH_M = 50`; runs `compute_wse_metrics` (Cell 81) and `plot_canal`
+    (Cell 70). Expected: 26 bins, coverage 0.90, contiguity 0.38, SNR 1.69, slope -0.40 m/km.
+  Cell 95 (H3): prints the published row from `chenab` (Moderate; identical numbers), then
+    `LOOKALIKE = "<a Part G grain_id>"` feeds `compare()` for a side-by-side plot.
+  Cell 96 (H4): five interpretation questions (filter share, weakest metric and where it shows
+    in the bin strip, published class, whether to quote the slope, and re-running H2 with 100 m
+    bins: contiguity jumps to 1.00 and SNR falls to 0.63, showing how much the numbers depend
+    on our own choices). Cell 97 is the answer cell.

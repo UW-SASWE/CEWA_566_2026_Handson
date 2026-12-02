@@ -1,0 +1,134 @@
+CODE DESCRIPTION - 03_terrain_and_gravity.ipynb
+
+Cell numbers below count from 0, the same as the notebook's cell index. The notebook has five
+parts: revision (Part 1), terrain (Part 2), gravity (Part 3), the terrain check and confidence
+score (Part 4) and a full pipeline run on the student's own canal (Part 5). Students run cells;
+they do not write code. The only edits are the values marked "<- change me".
+
+Builds on Sessions 1 and 2: Hydrocron, GRAIN, PIXC points, classification 4, along-canal bins,
+Theil-Sen slope, coverage, contiguity and SNR. Functions from earlier parts are reused and
+described again where they are reused.
+
+Older versions kept for comparison: 03_terrain_and_gravity_old.ipynb (previous version) and
+03_terrain_and_gravity_old_yakima.ipynb (first version).
+
+--------------------------------------------------------------------------------
+TOP - Earthdata account
+--------------------------------------------------------------------------------
+Cell 0 (text): the header table of parts and times, and the "Before class" box: create a free
+  Earthdata account, then run the test cell.
+Cell 1: `%pip install -q earthaccess`, then `earthaccess.login()`, a search for the PIXC product
+  and a fetch of one small metadata file. It prints "Your account works" if all of that
+  succeeds. Purpose: find account problems before class, not during Part 5. Credentials are
+  typed when asked and never written in a cell.
+
+--------------------------------------------------------------------------------
+PART 1 - Revision
+--------------------------------------------------------------------------------
+Cell 3: sets DATA_URL (GitHub release v1). If `data/main_canal_5km.parquet` is missing it
+  downloads and unzips the course data; if `data/grand_valley_lines.parquet` is missing it also
+  fetches `swot_course_session3.zip` (files added for this session). Then imports numpy,
+  pandas, geopandas, matplotlib, requests, theilslopes.
+Cell 5 (1.1): SWOT water level for Lake Tawakoni from Hydrocron and the USGS gauge elevation
+  (code 62614, feet converted to metres). Matches the two by date, removes one constant datum
+  offset (the median difference), prints the RMSE. Draws elevation through time and a 1:1
+  scatter of SWOT against the gauge. If either web service fails, saved copies in
+  `data/backup/` are used. Lesson: height compared with height gives an error in metres.
+Cell 7 (1.2): maps Pakistan's GRAIN segments and the Lower Chenab study area. Cell 8: prompt.
+Cell 10 (1.3): the wide Chashma-Jhelum canal over satellite imagery, with all points, then
+  open-water points only (class 4). Cell 11: prompt about points on both banks.
+Cell 13 (1.4): defines `canal_metrics(points)`: keep class 4, correct for the geoid, bin along
+  the canal every 50 m, take the median height per bin, fit a Theil-Sen slope, and return the
+  profile, the fitted line and six numbers (slope, scatter, coverage, contiguity,
+  signal-to-noise). It is reused in Parts 4 and 5. Cell 14: prompt.
+
+--------------------------------------------------------------------------------
+PART 2 - Terrain
+--------------------------------------------------------------------------------
+Cell 17 (2.1): a drawing (no data) of how a DEM is measured: satellite radar interferometry
+  (sees canopy and buildings) against airborne lidar (finds the ground between trees).
+Cell 20-21 (2.2): installs rasterio and defines the download tools:
+  `make_box` (a square around a point), `sharp_terrain` (USGS 3DEP, United States only, no
+  login), `usgs_window` (helper), `imagery` (Esri satellite picture for the same box),
+  `world_terrain` (Copernicus GLO-30 from public AWS files, worldwide).
+Cell 23, 25 (2.3): the University of Washington campus: satellite photo, elevation in colour,
+  then hillshade. Cell 28 (2.4): `show_3d` draws the grid as a 3D surface (stretch factor 2).
+Cell 30 (2.5): the same place from the two DEMs and their difference map. Cell 33 (2.6):
+  selected landscapes in a dictionary; each is downloaded and shown (includes Roza Dam).
+Cell 36 (2.7): free choice. Change `my_name`, `my_lat`, `my_lon`. Cell 37: prompt on flat sites.
+Prompts after cells 24-37 are "Interpret" or "Consider" questions.
+
+--------------------------------------------------------------------------------
+PART 3 - Why does water flow in a canal?
+--------------------------------------------------------------------------------
+Cell 39: a sketch (no data) of a river high upstream, a canal that falls more gently, and the
+  farmland it reaches above the river.
+Cell 41 (3.1): case study Grand Valley, Colorado. Loads the river and the Government Highline
+  Canal lines (`grand_valley_lines.parquet`, from OpenStreetMap), downloads Copernicus terrain
+  and Esri imagery, defines `ground` (height at a point) and `draw_lines`, draws the satellite map.
+Cell 43 (3.2): the canal path over 5 m contours at `zoom_km` (change me, 12 to 75), showing why
+  it zigzags: it follows a contour.
+Cell 45 (3.3): defines `along(line, step_km)`; heights are sampled along the river and the
+  canal (minimum filter removes bridge and tree spikes; tunnels are masked). Prints the slopes:
+  river -1.58 m per km (105 m drop), canal -0.15 m per km (16 m over 76 km).
+Cell 47 (3.4): shades the land that lies below the canal's level (gravity-fed reach), using a
+  nearest-point search. Interpret prompts follow cells 42, 44, 46 and 48.
+
+--------------------------------------------------------------------------------
+PART 4 - Terrain check and confidence score
+--------------------------------------------------------------------------------
+Cell 51 (4.1): evidence from 285,024 canals (`session3_agreement.parquet`): share whose water
+  slope and ground slope agree, by canal length, for all canals and for well observed ones
+  (coverage 0.8 or more and SNR 5 or more). Cell 53: isotonic regression of the share that
+  disagree against the log of the smaller slope magnitude (the direction curve, 0.5 for flat
+  canals and falling for steep ones); loads `global_cl_metrics.parquet` as `world`.
+Cell 55 (4.2): canals A to D. For each: `canal_metrics` on the saved points, Theil-Sen slope of
+  the DEM profile, then four panels with the SAME vertical range and every point shown (no
+  clipping). Stores the numbers in `results`. Cell 57: the flat canal D and its disagreement
+  share from the curve. Cell 58: explanation.
+Cell 60 (4.3): the points of each canal on satellite imagery; `where` sets the position along
+  each canal. Shows where water points sit relative to the canal and beside it.
+Cell 63 (4.4): `rank_score` (a value ranked against the 334,266 canals, clipped to 0 to 1)
+  and `confidence(numbers)`: direction, magnitude, SNR, scatter, coverage, contiguity ->
+  realism = direction^0.7 x magnitude^0.3, robustness = sqrt(SNR x scatter),
+  coherence = coverage^0.7 x contiguity^0.3 -> CL = geometric mean x sqrt(weakest).
+  Classes: Low below 0.1078, High from 0.5965. It also lists the published CL (A 0.738,
+  B 0.261, C 0.522, D 0.387); the recomputed values match. Cell 64: bar chart of the three parts
+  and the final CL.
+Cell 67 (4.5): three sliders (realism, robustness, coherence) and one HTML panel with two bars,
+  the CL and a plain average, with the class limits marked. `bar` draws a bar, `compare`
+  rewrites the panel each time a slider moves (one panel, so plots cannot stack).
+
+--------------------------------------------------------------------------------
+PART 5 - Run the whole pipeline on your own canal
+--------------------------------------------------------------------------------
+Cell 70 (5.1): installs earthaccess, h5py, folium; logs in (LIVE true or false). Without a
+  login the notebook uses a saved sample of canal A and says so.
+Cell 72 (5.2): sets GITHUB (release v1) and the `COUNTRIES` list (113 names); prints them.
+Cell 73: `RemoteFile` and `load_grain(country)`: downloads that country's GRAIN file from
+  GitHub (one file of a few MB), falling back to Zenodo. Pakistan is read from the course data.
+Cell 74: change `COUNTRY`, `MIN_KM`, optional `CENTER`, `MAX_SHOWN`. Draws the longest canals
+  on satellite imagery, coloured by length (yellow 5 to 20 km, orange 20 to 50, magenta over
+  50), with `grain_id` and length on hover. Duplicate lines are removed; the map is thinned
+  so it stays light.
+Cell 76 (5.3): change `GRAIN_ID`, `START_KM`, `STRETCH_KM`, the dates, `BUFFER_M`.
+  `prepare_stretch` cuts the stretch from the canal in a metric projection, a map shows the
+  whole canal and the chosen stretch (red), and a quick search counts the PIXC files and
+  estimates the download size.
+Cell 78 (5.4): `fetch`, `read_vars`, `check`: a first pass downloads a thinned copy of positions
+  to skip files that miss the canal; a second pass downloads only the block of points around
+  the canal and keeps those within `BUFFER_M` of the line. Falls back to the sample if too
+  little water is found.
+Cell 80 (5.5): points over imagery. Cell 82 (5.6): `canal_metrics` on the new points: the
+  water profile and the six numbers.
+Cell 84 (5.7): samples the Copernicus DEM every 50 m along the stretch and fits the ground slope
+  (Theil-Sen).
+Cell 86 (5.8): `confidence(numbers)` gives the report card: six measurements, three questions,
+  the final score labelled "YOUR SCORE for this stretch and period", the weakest part, then four
+  questions. Cell 87: the questions and the credits.
+
+DEFAULT RESULT (Part 5, no changes): canal A, 5 km from km 35: water -0.18 m per km, ground
+-0.11 m per km, CL 0.75 High; about 25 to 35 seconds to download.
+
+DATA FILES USED: see swot_course_data.zip and swot_course_session3.zip on release v1 of
+UW-SASWE/CEWA_566_2026_Handson, plus one GRAIN file per country (<country>_GRAIN_v_1_1_agricultural.parquet).

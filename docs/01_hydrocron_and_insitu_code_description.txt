@@ -1,0 +1,265 @@
+CODE DESCRIPTION: 01_hydrocron_and_insitu.ipynb
+
+The notebook follows the course's standard shape: do each step by hand in its own small cell,
+then wrap exactly those cells in a function, then prove the function reproduces what the cells
+produced. Nothing appears inside a function that the student has not already run line by line.
+
+This session carries the most inline Python, because it is the first. Fourteen short **Python
+note** asides sit immediately before the line each one explains, and are marked so that a
+student who already knows the language can skip them. The optional
+`appendix_python_reference.ipynb` covers the same ground systematically and is never taught.
+
+THIS IS THE EXTENDED VERSION OF SESSION 1. Cells 0 to 53 (sections 1 to 8) are the same as in
+`01_hydrocron_and_insitu.ipynb` except for the introduction (cells 0 and 1, which list two extra goals) and four code cells,
+marked below: 26, 27, 37 and 39.
+Sections 9 to 13 (cells 54 to 92) are new or reworked. Cell numbers below are positions in
+`01_updated_hydrocron_and_insitu.ipynb`, counting from 0.
+
+Cell 3:  The course-data header. Defines `DATA_URL`, sets `DATA_DIR = Path("data")`, and
+  downloads and unzips the data **only if the folder is not already there**.
+  Every notebook in the course opens with this same cell, so any of them can be opened cold,
+  on a fresh Colab machine, in any order, and will fetch what it needs. `BACKUP_DIR` points at
+  the offline copies used in Cell 33. The `!wget` line is a shell command rather than Python;
+  that is a Colab convenience, not something the course teaches.
+
+Cell 4:  `import requests, pandas as pd, numpy as np, matplotlib.pyplot as plt`, then
+  `pd.set_option("display.max_columns", 20)`.
+  The four packages this session needs: talking to web servers, tables, numbers, and plots.
+
+Cell 7:  Sets `HYDROCRON_URL` and `DON_PEDRO_LAKE_ID`, builds a `params` dictionary, calls
+  `requests.get(..., params=params, timeout=60)`, prints `response.status_code`, shows the raw
+  JSON.
+  **Preceded by the dictionary Python note.** The dictionary is doing its real job here: each
+  key is one setting the server needs. `timeout=60` means give up after a minute rather than
+  hanging forever. Status 200 means success; the markdown that follows covers the two
+  Hydrocron quirks worth knowing (the CSV/JSON clash, and 400 meaning "nothing to report").
+
+Cell 10: `features = response.json()["results"]["geojson"]["features"]`, then
+  `pd.DataFrame([item["properties"] for item in features])`.
+  **Preceded by the list-comprehension note.** Walks into the nested reply with the same
+  square-bracket lookup used for dictionaries, pulls the `properties` block out of each feature,
+  and hands the resulting list of dictionaries to `pd.DataFrame`, the standard way to turn an
+  API response into a table.
+
+Cell 14: `print(raw.dtypes)`, then `repr()` of one `wse` and one `quality_f` value.
+  **Preceded by the tables note.** Shows that every column arrived as `object`, which means text. The
+  `repr()` calls make the quotes visible, so `'0'` versus `0` is unmistakable. This is the
+  motivation for the next cell: filtering on `quality_f == 0` right now would match nothing.
+
+Cell 17: `clean = raw.copy()`, then a loop applying `pd.to_numeric(..., errors="coerce")` to
+  five columns.
+  **Preceded by the `.copy()` note.** `errors="coerce"` turns anything unconvertible into a
+  blank rather than raising, the right choice for real data, where one bad row should not stop
+  the other hundred.
+
+Cell 19: `pd.to_datetime(clean["time_str"], utc=True, errors="coerce")`; drops `time_str`;
+  sorts by time; prints the date range.
+  Converting the timestamp from text to a real date is what makes it sortable and plottable on
+  a time axis in Cell 47. `utc=True` keeps everything in one timezone so the day-matching in
+  Cell 49 is honest.
+
+Cell 22: `good = clean[clean["quality_f"] == 0]`; prints how many survived.
+  **Preceded by the keeping-some-rows note.** The filter now works, because Cell 17 made
+  `quality_f` a real number. This is the direct ancestor of Session 2's `classification == 4`
+  filter: in both cases the data provider's own flag is the first thing you trust.
+
+Cell 26: Defines `clean_hydrocron(df)`: Cells 17 and 19 collapsed into one function, with
+  `if column in out.columns` guards so it works whichever fields were requested, and a
+  `time_str`-or-`time` check so it works on both live replies and saved backup files.
+  **Preceded by the functions note.** One function, one job: no requesting, no filtering, no
+  plotting.
+  **Changed in this version.** It now also converts `dark_frac` to a number, and parses the
+  timestamp with `format="ISO8601"`. Live replies look like `2023-07-30T23:53:30Z` and the saved
+  backups look like `2023-07-30 23:53:30+00:00`; without an explicit format pandas printed a red
+  "Could not infer format" warning whenever the backup path ran, which would alarm students in Colab.
+
+Cell 27: Defines `fetch_hydrocron(lake_id, start_time, end_time, fields=...)`: builds the
+  params dict from Cell 7, makes the request, calls `response.raise_for_status()`, pulls out
+  the features as in Cell 10, and hands the result to `clean_hydrocron`.
+  `fields=...` is a **default argument**: callers normally leave it alone, but Cell 29 overrides
+  it. `raise_for_status()` turns an error reply into a Python error, so a failure is loud rather
+  than silently producing an empty table.
+  **Changed in this version.** The default `fields` now also asks for `dark_frac`, which
+  sections 11 and 12 use.
+
+Cell 29: Calls `fetch_hydrocron` with the same window and fields as the manual request, then
+  asserts the row count and the `wse` values match the hand-built `clean`.
+  The proof-of-equivalence step, and a habit worth keeping: when you tidy working code into a
+  function, prove it still gives the old answer before relying on it. Session 2 does exactly
+  this for `build_profile` and `compute_wse_metrics`; Session 3 does it for the whole formula.
+
+Cell 33: Defines `load_reservoir(lake_id, start_time, end_time)`: a four-line `try`/`except`
+  that calls `fetch_hydrocron` and, on any failure, prints a short message and reads
+  `BACKUP_DIR / f"{lake_id}_hydrocron.csv"` through `clean_hydrocron` instead.
+  **Preceded by the `try`/`except` note.** Two things worth pointing out: it is a *separate*
+  function rather than more logic bolted inside `fetch_hydrocron` (one function, one job, which
+  is what keeps both readable), and the backup path reuses `clean_hydrocron`, so live data and
+  bundled data pass through identical cleaning and cannot drift apart. The backup CSVs are
+  stored in raw, uncleaned form on purpose, precisely so that this is true.
+
+Cell 35: `don_pedro = load_reservoir(...)` over the full SWOT era, then the quality filter with
+  `.copy()`.
+  First call to `load_reservoir`; second use of the Cell 22 filter, this time with `.copy()`
+  because the result is kept and reused.
+
+Cell 37: Requests five days of NWIS data and prints the first 14 raw lines of the reply.
+  Deliberately looks at the raw text before parsing it, so the format's three parts are visible:
+  `#` comment lines, a header row, and one line of column-width codes that is not data.
+  **Changed in this version.** The request is wrapped in `try`/`except`. If USGS resets the
+  connection (it occasionally does), the cell prints one line saying so and shows
+  `data/backup/nwis_rdb_sample.txt`, a saved copy of the same reply, so the lesson still works.
+  The text is kept in a variable called `rdb_text` either way, and Cell 39 reads that.
+
+Cell 39: `import io`; `pd.read_csv(io.StringIO(rdb_text), sep="\t", comment="#",
+  dtype=str)`, then `.iloc[1:]` to drop the width-code line; prints the column names.
+  `io.StringIO` wraps a string so that `pd.read_csv`, which expects a file, can read from it.
+  `dtype=str` keeps everything as text for now, the same convert-deliberately-later discipline
+  as Cell 17.
+
+Cell 41: `[c for c in table.columns if "00054" in c and not c.endswith("_cd")]`.
+  Another list comprehension, with a two-part condition. It exists because the agency names the
+  storage column after its own internal series id (`9708_00054_32400` here, a different number
+  at every site), so the column cannot be hardcoded. `00054` is the storage parameter code, and
+  the matching `..._cd` column holds a quality letter rather than a value.
+
+Cell 43: Defines `clean_nwis`, `fetch_nwis_storage` and `load_gauge` in sequence.
+  Deliberately the **same three-layer shape** as the Hydrocron side (clean / fetch / load), so
+  the second data source teaches no new structure, only new details. Worth pointing out
+  explicitly: once you have seen one web service handled this way, the next is a matter of
+  filling in the blanks.
+
+Cell 44: First call to `load_gauge`, the in-situ twin of Cell 35.
+
+Cell 47: `fig, ax1 = plt.subplots(...)`; `ax1.plot(...)` for SWOT; `ax2 = ax1.twinx()`;
+  `ax2.plot(...)` for the gauge; coloured labels and ticks on each.
+  **Preceded by the figure note.** `twinx()` creates a second y-axis sharing the same x-axis, so
+  two quantities in completely different units (metres and acre-feet) can be read together.
+  Colouring each axis label to match its line is what makes such a plot legible.
+
+Cell 49: `.assign(date=...)` on both tables, `.merge(..., on="date", how="inner")`, then
+  `.corr()`.
+  The gauge reports daily; SWOT only when it passes over. `.dt.date` strips the time of day so
+  the two can be matched by calendar day, and `how="inner"` keeps only days present in **both**
+  tables; the join is doing the real scientific work here, not just bookkeeping.
+
+Cell 52: Defines `compare_and_plot(swot_df, gauge_df, title)`: Cells 47 and 49 together,
+  **returning two values**, then calls it and asserts the correlation matches the one computed
+  by hand.
+  **Preceded by the returning-two-things note.** `_, check_corr = ...` discards the matched
+  table when only the number is wanted. Third and last proof-of-equivalence assertion in the
+  notebook.
+
+Cell 55: Fetches, filters and compares Lake Livingston, exactly as before.
+  **Changed in this version.** It now keeps the matched table (`livingston_matched`) instead of
+  discarding it, because the next cells need it. Reuses `load_reservoir` (Cell 33), `load_gauge`
+  (Cell 43) and `compare_and_plot` (Cell 52). Section 9 is now a puzzle rather than a verdict:
+  it states the correlation (0.75) and asks students to guess whether the satellite, the gauge
+  or something else is at fault, before showing any evidence.
+
+Cell 58: A scatter of SWOT level against gauge storage, one dot per matched day coloured by
+  year, then a loop printing days, correlation and how far the level moved for each year.
+  **Preceded by the grouping note (Cell 57).** `groupby(years)` splits the matched table by
+  year; `.dt.year` extracts the year from a timestamp. What it shows: each year on its own agrees
+  well with the gauge (about 0.90 to 0.99), but all years pooled give only 0.75, and the dots
+  form bands. So the relationship between the gauge's storage and SWOT's level shifts between
+  years.
+  INSTRUCTOR NOTE: the cause of that shift has NOT been established. Plausible candidates are a
+  revised level-to-storage conversion at the gauge, sediment changing the lake bed, or a drifting
+  offset in SWOT. None was tested. The discussion questions (Cell 59) deliberately do not
+  assume an answer. They also avoid claims about the final year: the bundled backup ends in
+  May 2026 and gives 0.60 for 2026, while a live fetch has later passes and gives 0.94.
+
+Cell 62: Defines `load_elevation(lake_id, site_no, start_date, end_date)` and the constant
+  `FEET_TO_METRES`. It calls `fetch_nwis_storage` with the elevation parameter code `62614`
+  (that function is named for storage but takes the code as an argument; its output column keeps
+  the old name, so the result is renamed and converted to metres). On any failure it reads
+  `data/backup/<lake_id>_nwis_elev.csv`, trimmed to the requested window. It returns `None`
+  when the gauge has no elevation, which is what the exercise cell tests for.
+  Elevation backups exist for six of the ten options: Howard Hanson, Stampede, Lake Fork,
+  Lake Livingston, Lake Tawakoni and Cedar Creek. Don Pedro, Grand Lake, Lake Fuqua and Lake
+  Altus report storage only.
+
+Cell 64: Defines `compare_elevation(swot_df, elev_df, title)`. It matches SWOT and gauge by
+  calendar day, removes the constant datum offset (the median of SWOT minus gauge), measures
+  what is left as an RMSE, draws both series on one axis in metres, and returns the matched
+  table, the correlation and the RMSE.
+  **Preceded by the returning-three-things note (Cell 63).** Why an offset: SWOT measures
+  height above a global reference surface (the geoid) and a US gauge measures above its own
+  datum, so the two differ by a constant at each reservoir (about -0.3 to -0.5 m for the Texas
+  reservoirs here). The RMSE is the scatter that remains. With fewer than three matched days it
+  prints a message and returns NaN instead of failing.
+
+Cell 66: Lake Tawakoni, SWOT against gauge elevation. At the time of writing: about 78 matched
+  days, correlation 0.98, RMSE about 7 cm.
+Cell 68: Lake Livingston, the same comparison: 19 matched days, correlation 0.78, RMSE about
+  8 cm. Livingston's elevation gauge has values on only about 160 days (Nov 2023 to Apr 2024)
+  and the level moved only 0.45 m on the days that match.
+Cell 69: A two-row table (matched days, how far the level moved, correlation, RMSE) for the two
+  reservoirs. THE POINT OF SECTION 10: the two RMSEs are nearly the same (about 7 and 8 cm) but
+  the correlations are very different (0.98 and 0.78). Correlation depends on how far the level
+  moves during the comparison; RMSE does not. This is also why Don Pedro's 0.999 reflects
+  partly that its level moves by many metres. Students are asked which number they would quote
+  to a water manager.
+  Numbers depend on the live data at the time; the bundled copies give 67 days and about 7 cm
+  for Tawakoni and the same figures for Livingston.
+
+Cell 72: Two stacked panels for Livingston: level on top, the lake area SWOT reports on each
+  pass underneath. The reported area runs from about 4 to 295 km2 against a median of about
+  211 km2, so SWOT sometimes sees only a fragment of the lake even on observations flagged good.
+Cell 73: Prints SWOT's own uncertainty on the level (median `wse_u`, about 0.1 cm) next to the
+  real gap to the gauge from Cell 68 (about 8 cm). The satellite's stated uncertainty is far
+  smaller than its actual error. Section 12 then lets students ask whether it still ranks
+  reservoirs in the right order.
+
+Cell 76: Reads `data/reservoir_comparison.csv`, one row per reservoir for fifteen US reservoirs
+  whose gauges report elevation. Columns: latitude, capacity, typical area, typical dark-water
+  share, SWOT's own uncertainty, matched days, RMSE and correlation. Built by running the Section
+  10 comparison on each reservoir; area, dark fraction and uncertainty are medians over all good
+  passes. The Livingston row (23 days, 0.078 m) differs slightly from Cell 68 because it was
+  built from a later fetch.
+Cell 80: **Preceded by the one-chart-per-feature note (Cell 79).** `plt.subplots(1, 4)` and a
+  loop over `zip(axes, features)` draws RMSE against four features, Texas in blue and everywhere
+  else in red. Students are asked to write a prediction first (Cell 78).
+Cell 82: Rank (Spearman) correlation of each feature with RMSE, for all 15 and for Texas only.
+  The markdown above it (Cell 81) names the method, "Spearman's rank correlation", and says it
+  returns in Session 4, which also reports a p-value; Session 1 does not explain p-values.
+  What the data says (rank correlations):
+      feature          all 15   Texas only (12)
+      capacity          -0.04      +0.06
+      typical area      -0.31      -0.28
+      dark-water share  +0.71      +0.44
+      SWOT's own unc.   +0.58      +0.28
+      latitude          +0.64      +0.30
+  The three worst reservoirs are all outside Texas (Milford KS 0.30 m, Green Peter OR 0.31 m,
+  Grand Coulee WA 0.34 m; the twelve Texas reservoirs run 0.056 to 0.089 m). Those three differ
+  from the Texas ones on several features at once, so fifteen points cannot separate the causes,
+  and the associations weaken within Texas. The notebook states this and asks students what
+  data would settle it. Reservoir size shows no relationship at all.
+
+Cell 86: Reads `data/reservoir_options.csv` (the ten options), as in the original Cell 59.
+  **Preceded by the reading-a-file note (Cell 85).**
+Cell 88: The TODO cell: three editable constants, then the four-line fetch/filter/compare
+  sequence for the chosen reservoir, as in the original Cell 61.
+Cell 89: **New.** Optional elevation check for the chosen reservoir. It calls `load_elevation`;
+  if that returns `None` it prints "this gauge reports storage only", otherwise it runs
+  `compare_elevation`. This works for every reservoir in the options list.
+
+TESTED FOR ALL TEN OPTIONS (live, and with the network down, no errors or warnings)
+  reservoir                 elevation gauge?   notes
+  Howard Hanson Reservoir   yes                RMSE about 24 to 29 cm, the largest of the options, with
+                                               r about 0.99; very few matched days (7 to 11)
+  Stampede                  yes                RMSE about 2 to 5 cm
+  Lake Altus                no (storage only)
+  Lake Fork Reservoir       yes                RMSE about 4 to 7 cm
+  Lake Livingston           yes                19 matched days in the full window; only 5 in the
+                                               default window, where the correlation is negative
+  Grand Lake                no (storage only)
+  Lake Tawakoni             yes                RMSE about 4 to 7 cm
+  Cedar Creek Reservoir     yes                RMSE about 4 to 7 cm
+  Don Pedro Reservoir       no (storage only)
+  Lake Fuqua                no (storage only)
+  Two things to tell students. The default window in Cell 88 (2023-01-01 to 2024-01-01) only
+  covers SWOT's first half year, so most reservoirs give between 7 and 22 matched days (Lake Altus,
+  with 154, is the exception) and the correlations rest on few points; a window ending 2026-10-01 is better. And Howard Hanson is a
+  genuine surprise (high correlation, large error) that students may notice; the cause was
+  not investigated.
